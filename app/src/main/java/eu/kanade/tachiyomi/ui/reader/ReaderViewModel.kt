@@ -81,7 +81,11 @@ class ReaderViewModel(
     private val toDeleteOnExit = mutableSetOf<Long>()
 
     init {
-        if (hasValidArgs) viewModelScope.launch(Dispatchers.IO) { init() }
+        if (hasValidArgs) {
+            // Chapters of this manga marked read on the server mid-session (e.g. by this reader) must stay put
+            downloads.holdForReader(mangaId)
+            viewModelScope.launch(Dispatchers.IO) { init() }
+        }
     }
 
     private suspend fun init() {
@@ -379,6 +383,7 @@ class ReaderViewModel(
     }
 
     override fun onCleared() {
+        if (hasValidArgs) downloads.releaseFromReader(mangaId)
         state.value.viewerChapters?.unref()
         if (toDeleteOnExit.isNotEmpty()) {
             val ids = toDeleteOnExit.toList()

@@ -12,6 +12,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -20,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -46,6 +48,29 @@ fun SettingsScreen(onBack: () -> Unit) {
     val c = container()
     val scope = rememberCoroutineScope()
     var cacheInfo by remember { mutableStateOf<String?>(null) }
+    var confirmDeleteRead by remember { mutableStateOf(false) }
+    var deletingRead by remember { mutableStateOf(false) }
+    var deleteReadInfo by remember { mutableStateOf<String?>(null) }
+
+    if (confirmDeleteRead) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteRead = false },
+            title = { Text("Delete read downloads?") },
+            text = { Text("Every downloaded chapter you've read is removed from this phone, including ones downloaded to re-read. Nothing changes on the server.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDeleteRead = false
+                    deletingRead = true
+                    scope.launch {
+                        val n = c.repository.deleteReadDownloads()
+                        deleteReadInfo = if (n == 0) "No read chapters downloaded" else "Deleted $n ${if (n == 1) "chapter" else "chapters"}"
+                        deletingRead = false
+                    }
+                }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDeleteRead = false }) { Text("Cancel") } },
+        )
+    }
 
     Scaffold(
         topBar = {
@@ -72,6 +97,22 @@ fun SettingsScreen(onBack: () -> Unit) {
                 (1..app.suwareader.data.download.DownloadWorker.MAX_PARALLEL).map { it to it.toString() },
             )
             SwitchRow("Delete chapters after reading them", c.prefs.deleteAfterReading)
+            Row(
+                Modifier.fillMaxWidth().clickable(enabled = !deletingRead) { confirmDeleteRead = true }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+            ) {
+                Column {
+                    Text("Delete read downloads", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        when {
+                            deletingRead -> "Deleting…"
+                            else -> deleteReadInfo ?: "Every downloaded chapter you've read, re-reads included."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             Choice(
                 "While reading a downloaded chapter, download the next",
                 c.prefs.autoDownloadAhead,

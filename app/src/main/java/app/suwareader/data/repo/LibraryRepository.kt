@@ -90,6 +90,7 @@ class LibraryRepository(
                 // Manga gone from the server library lose their cached details and downloads.
                 val keep = progressSync.pending.value.values.map { it.mangaId }.toSet()
                 downloads.reconcileLibrary(ids, keep)
+                deleteDownloadsReadElsewhere()
                 // Drop the disk cache of manga that left the library, except ones open in this session (a manga
                 // page or Browse result being looked at must keep working). Screens hold on to the in-memory
                 // flows, so those are never removed.
@@ -101,6 +102,37 @@ class LibraryRepository(
         } finally {
             _refreshing.value = false
         }
+    }
+
+    /** Downloads of chapters the server now has as read go away (if the user wants that); see [Downloads.deleteReadOnServer]. */
+    private suspend fun deleteDownloadsReadElsewhere() {
+        if (!downloads.deletesAfterReading || !::progressSync.isInitialized) return
+        val downloaded = downloads.downloaded.value.values.filter { !it.chapter.isRead }.map { it.chapter.id }
+        if (downloaded.isEmpty()) return
+        online { api.readChapterIds(downloaded) }.onSuccess { read ->
+            downloads.deleteReadOnServer(read, progressSync.pending.value.keys)
+        }
+    }
+
+    /**
+     * Deletes every downloaded chapter that's read, re-reads included. Read state is the server's, with local progress
+     * not yet sent on top; offline, the last-seen chapter lists stand in for the server. Returns how many were deleted.
+     */
+    suspend fun deleteReadDownloads(): Int = withContext(Dispatchers.IO) {
+        val downloaded = downloads.downloaded.value.values.toList()
+        if (downloaded.isEmpty()) return@withContext 0
+        val pending = if (::progressSync.isInitialized) progressSync.pending.value else emptyMap()
+        val serverRead = online { api.readChapterIds(downloaded.map { it.chapter.id }) }.getOrNull()
+        val cachedRead by lazy {
+            downloaded.map { it.mangaId }.toSet().flatMap { id ->
+                detailsFlow(id).value?.chapters.orEmpty().filter { it.isRead }.map { it.id }
+            }.toSet()
+        }
+        val read = downloaded.map { it.chapter.id }.filter { id ->
+            pending[id]?.isRead ?: (serverRead ?: cachedRead).contains(id)
+        }
+        downloads.delete(read)
+        read.size
     }
 
     suspend fun refreshDetails(mangaId: Long): Result<MangaDetails> = online {
@@ -121,6 +153,9 @@ class LibraryRepository(
         if (d.manga.inLibrary) {
             val keep = progressSync.pending.value.keys
             downloads.reconcileChapters(d.manga.id, d.chapters.map { it.id }.toSet(), keep)
+        }
+        if (::progressSync.isInitialized) {
+            downloads.deleteReadOnServer(d.chapters.filter { it.isRead }.map { it.id }.toSet(), progressSync.pending.value.keys)
         }
         // Keep the library entry in step with what we just saw
         _library.update { lib ->

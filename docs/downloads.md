@@ -13,6 +13,10 @@ Other download settings:
 
 - **Only download on Wi-Fi.**
 - **Delete chapters after reading them**: removes a downloaded chapter once you finish it and leave the reader.
+  Chapters read somewhere else (the web UI, another device) are removed on the next refresh too. A chapter you
+  downloaded after it was already read is kept, so re-reads stay offline.
+- **Delete read downloads**: a one-off cleanup that removes every downloaded chapter you've read, re-reads
+  included. It uses the server's read state; offline, it goes by what the phone last saw.
 - **While reading a downloaded chapter, download the next N**: keeps a few chapters ahead downloaded.
 
 ## Offline

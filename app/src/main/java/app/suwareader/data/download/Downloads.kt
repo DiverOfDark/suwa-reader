@@ -24,6 +24,7 @@ import kotlinx.serialization.json.Json
 import logcat.LogPriority
 import logcat.logcat
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import eu.kanade.tachiyomi.data.download.DownloadManager as ReaderDownloadManager
 
 @Serializable
@@ -205,6 +206,37 @@ class Downloads(
         if (stale.isNotEmpty()) delete(stale.map { it.chapter.id })
         val staleQueued = _queue.value.filter { it.mangaId == mangaId && it.chapter.id !in serverChapterIds }
         if (staleQueued.isNotEmpty()) cancel(staleQueued.map { it.chapter.id })
+    }
+
+    val deletesAfterReading: Boolean get() = prefs.deleteAfterReading.get()
+
+    /** Manga open in the reader, with how many readers have it open. Their downloads are left alone meanwhile. */
+    private val openInReader = ConcurrentHashMap<Long, Int>()
+
+    fun holdForReader(mangaId: Long) {
+        openInReader.merge(mangaId, 1, Int::plus)
+    }
+
+    fun releaseFromReader(mangaId: Long) {
+        openInReader.computeIfPresent(mangaId) { _, n -> (n - 1).takeIf { it > 0 } }
+    }
+
+    /**
+     * With "delete after reading" on, chapters finished somewhere else (web UI, another device) leave the phone too.
+     * Only chapters that were unread when downloaded count: one downloaded while already read is a deliberate
+     * re-read and stays. Chapters with local progress not yet on the server ([keep]) and manga open in the reader
+     * are skipped.
+     */
+    fun deleteReadOnServer(serverReadIds: Set<Long>, keep: Set<Long>) {
+        if (!deletesAfterReading) return
+        val done = _downloaded.value.values.filter {
+            it.chapter.id in serverReadIds && !it.chapter.isRead && it.chapter.id !in keep && !openInReader.containsKey(it.mangaId)
+        }
+        if (done.isEmpty()) return
+        logcat { "Deleting ${done.size} downloaded chapters read elsewhere" }
+        // Callers are often on the main thread, and the first run after turning the setting on can be thousands of files
+        val ids = done.map { it.chapter.id }
+        scope.launch(Dispatchers.IO) { delete(ids) }
     }
 
     fun totalSizeBytes(): Long = root.walkBottomUp().filter { it.isFile }.sumOf { it.length() }

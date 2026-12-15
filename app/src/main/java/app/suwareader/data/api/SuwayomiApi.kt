@@ -66,6 +66,26 @@ class SuwayomiApi(private val gql: GraphQLClient) {
         )
     }
 
+    /** Which of these chapters the server has as read. Ids the server doesn't know are simply absent. */
+    suspend fun readChapterIds(chapterIds: Collection<Long>): Set<Long> {
+        val read = mutableSetOf<Long>()
+        chapterIds.distinct().chunked(500).forEach { chunk ->
+            val data = gql.execute(
+                """
+                query(${'$'}ids: [Int!]) {
+                  chapters(filter: {id: {in: ${'$'}ids}}) { nodes { id user { isRead } } }
+                }
+                """.trimIndent(),
+                vars { putJsonArray("ids") { chunk.forEach { add(JsonPrimitive(it)) } } },
+            )
+            data.obj("chapters").arr("nodes").forEach {
+                val o = it.jsonObject
+                if (o.objOrNull("user")?.bool("isRead") == true) read += o.long("id")
+            }
+        }
+        return read
+    }
+
     /** Asks the server to re-fetch the manga info and chapter list from its source. */
     suspend fun refreshFromSource(mangaId: Long) {
         gql.execute(
